@@ -70,18 +70,29 @@ void sendResponse(String message) {
 
 // Special Key Handler
 void handleSpecialKey(String keyName) {
+  // Basic Editing Keys
   if (keyName == "BACKSPACE")      Keyboard.write(KEY_BACKSPACE);
   else if (keyName == "ENTER" || keyName == "RETURN") Keyboard.write(KEY_RETURN);
   else if (keyName == "TAB")        Keyboard.write(KEY_TAB);
   else if (keyName == "ESC")        Keyboard.write(KEY_ESC);
   else if (keyName == "DELETE")     Keyboard.write(KEY_DELETE);
+  else if (keyName == "INS")        Keyboard.write(KEY_INSERT);
+
+  // Navigation Keys
   else if (keyName == "UP")         Keyboard.write(KEY_UP_ARROW);
   else if (keyName == "DOWN")       Keyboard.write(KEY_DOWN_ARROW);
   else if (keyName == "LEFT")       Keyboard.write(KEY_LEFT_ARROW);
   else if (keyName == "RIGHT")      Keyboard.write(KEY_RIGHT_ARROW);
   else if (keyName == "HOME")       Keyboard.write(KEY_HOME);
   else if (keyName == "END")        Keyboard.write(KEY_END);
-  // Shortcuts
+  else if (keyName == "PGUP")       Keyboard.write(KEY_PAGE_UP);
+  else if (keyName == "PGDN")       Keyboard.write(KEY_PAGE_DOWN);
+
+  // System & Modifier Keys
+  else if (keyName == "SUPER" || keyName == "WIN" || keyName == "GUI") Keyboard.write(KEY_LEFT_GUI);
+  else if (keyName == "PRTSC")      Keyboard.write(KEY_PRINT_SCREEN);
+
+  // Common Shortcuts
   else if (keyName == "CTRL_C") { Keyboard.press(KEY_LEFT_CTRL); Keyboard.press('c'); delay(10); Keyboard.releaseAll(); }
   else if (keyName == "CTRL_V") { Keyboard.press(KEY_LEFT_CTRL); Keyboard.press('v'); delay(10); Keyboard.releaseAll(); }
   else if (keyName == "CTRL_A") { Keyboard.press(KEY_LEFT_CTRL); Keyboard.press('a'); delay(10); Keyboard.releaseAll(); }

@@ -19,10 +19,22 @@ KEYSYM_MAP = {
     "Tab": "TAB",
     "Escape": "ESC",
     "Delete": "DELETE",
+    "Insert": "INS",
     "Up": "UP",
     "Down": "DOWN",
     "Left": "LEFT",
     "Right": "RIGHT",
+    "Home": "HOME",
+    "End": "END",
+    "Prior": "PGUP",       # Tkinter keysym for Page Up
+    "Page_Up": "PGUP",
+    "Next": "PGDN",        # Tkinter keysym for Page Down
+    "Page_Down": "PGDN",
+    "Print": "PRTSC",
+    "Super_L": "SUPER",
+    "Super_R": "SUPER",
+    "Win_L": "SUPER",
+    "Win_R": "SUPER",
 }
 
 class RemoteKeebApp(ctk.CTk):
@@ -30,13 +42,12 @@ class RemoteKeebApp(ctk.CTk):
         super().__init__()
 
         self.title("Remote Keeb Client")
-        self.geometry("520x520")
+        self.geometry("520x570")
         self.resizable(False, False)
 
         self.client: BleakClient = None
         self.is_connected = False
         self.is_authenticated = False
-        self.last_typed_len = 0
 
         self.loop = asyncio.new_event_loop()
         self.async_thread = threading.Thread(target=self._run_async_loop, daemon=True)
@@ -73,43 +84,55 @@ class RemoteKeebApp(ctk.CTk):
         self.auth_btn.pack(side="right", padx=10, pady=10)
 
         # Tabview
-        type_frame = ctk.CTkTabview(self, width=480, height=340)
+        type_frame = ctk.CTkTabview(self, width=480, height=390)
         type_frame.pack(padx=20, pady=10)
 
         tab_live = type_frame.add("Live Typing")
         tab_preset = type_frame.add("Predefined Strings")
 
         # Live Typing Tab
-        ctk.CTkLabel(tab_live, text="Type below (Backspace, Enter, & Special Keys supported):").pack(anchor="w", padx=10, pady=2)
-        self.live_text = ctk.CTkTextbox(tab_live, width=450, height=120)
+        ctk.CTkLabel(tab_live, text="Type below or click special keys:").pack(anchor="w", padx=10, pady=2)
+        self.live_text = ctk.CTkTextbox(tab_live, width=450, height=110)
         self.live_text.pack(padx=10, pady=5)
         
         # Intercept Special Keys & Character entry
         self.live_text.bind("<KeyPress>", self.on_key_press)
 
-        # Quick Special Keys Bar
+        # Row 1: Basic Editing Keys
         btn_frame1 = ctk.CTkFrame(tab_live)
-        btn_frame1.pack(padx=10, pady=5, fill="x")
+        btn_frame1.pack(padx=10, pady=3, fill="x")
 
-        special_keys = [
+        row1_keys = [
             ("Backspace", "BACKSPACE"), ("Enter", "ENTER"), ("Tab", "TAB"), 
-            ("Esc", "ESC"), ("Delete", "DELETE")
+            ("Esc", "ESC"), ("Delete", "DELETE"), ("Ins", "INS")
         ]
-        for label, cmd in special_keys:
-            btn = ctk.CTkButton(btn_frame1, text=label, width=75, command=lambda c=cmd: self.send_special_key(c))
-            btn.pack(side="left", padx=3, pady=5)
+        for label, cmd in row1_keys:
+            btn = ctk.CTkButton(btn_frame1, text=label, width=65, command=lambda c=cmd: self.send_special_key(c))
+            btn.pack(side="left", padx=3, pady=4)
 
-        # Navigation & Shortcuts Bar
+        # Row 2: Navigation & System Keys
         btn_frame2 = ctk.CTkFrame(tab_live)
-        btn_frame2.pack(padx=10, pady=2, fill="x")
+        btn_frame2.pack(padx=10, pady=3, fill="x")
 
-        nav_keys = [
+        row2_keys = [
+            ("Home", "HOME"), ("End", "END"), ("PgUp", "PGUP"), 
+            ("PgDn", "PGDN"), ("PrtSc", "PRTSC"), ("Super ❖", "SUPER")
+        ]
+        for label, cmd in row2_keys:
+            btn = ctk.CTkButton(btn_frame2, text=label, width=65, command=lambda c=cmd: self.send_special_key(c))
+            btn.pack(side="left", padx=3, pady=4)
+
+        # Row 3: Arrows & Shortcuts Bar
+        btn_frame3 = ctk.CTkFrame(tab_live)
+        btn_frame3.pack(padx=10, pady=3, fill="x")
+
+        row3_keys = [
             ("▲", "UP"), ("▼", "DOWN"), ("◄", "LEFT"), ("►", "RIGHT"),
             ("Ctrl+C", "CTRL_C"), ("Ctrl+V", "CTRL_V")
         ]
-        for label, cmd in nav_keys:
-            btn = ctk.CTkButton(btn_frame2, text=label, width=62, command=lambda c=cmd: self.send_special_key(c))
-            btn.pack(side="left", padx=3, pady=5)
+        for label, cmd in row3_keys:
+            btn = ctk.CTkButton(btn_frame3, text=label, width=65, command=lambda c=cmd: self.send_special_key(c))
+            btn.pack(side="left", padx=3, pady=4)
 
         # Preset Tab
         ctk.CTkLabel(tab_preset, text="Preset String to Send & Confirm:").pack(anchor="w", padx=10, pady=5)
@@ -190,12 +213,12 @@ class RemoteKeebApp(ctk.CTk):
         if not self.is_connected or not self.is_authenticated:
             return
 
-        # Check if non-printable / special key was pressed
+        # Check if special key was pressed on physical keyboard
         if event.keysym in KEYSYM_MAP:
             self.send_special_key(KEYSYM_MAP[event.keysym])
             return
 
-        # Handle regular character entry
+        # Regular printable character entry
         if event.char and event.char.isprintable():
             self.run_coro(self.client.write_gatt_char(CHAR_RX_UUID, f"LIVE:{event.char}".encode("utf-8")))
 
