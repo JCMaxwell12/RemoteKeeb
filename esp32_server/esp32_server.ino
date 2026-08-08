@@ -6,16 +6,22 @@
 #include "USB.h"
 #include "USBHIDKeyboard.h"
 
+// Pin definition: ESP32-S3 DevKits usually define RGB_BUILTIN (GPIO 48 or GPIO 38).
+// If your board variant doesn't define it automatically, set your pin here:
+#ifndef RGB_BUILTIN
+  #define RGB_BUILTIN 48  // Common default for ESP32-S3 DevKitC-1
+#endif
+
 // --- CONFIGURATION ---
 #define DEVICE_NAME        "RemoteKeeb-ESP32"
-#define PRESHARED_PASSWORD "secret_password" // Change this to your password
+#define PRESHARED_PASSWORD "secret_password"
 
 // Nordic UART Service (NUS) UUIDs
 #define SERVICE_UUID           "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define CHARACTERISTIC_UUID_RX "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
 #define CHARACTERISTIC_UUID_TX "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
 
-// USB Keyboard object (For ESP32-S2 / ESP32-S3)
+// USB Keyboard
 USBHIDKeyboard Keyboard;
 
 // Global State
@@ -25,7 +31,53 @@ bool deviceConnected = false;
 bool oldDeviceConnected = false;
 bool isAuthenticated = false;
 
-// Function to send text responses back to the Python client
+// LED Timing State
+unsigned long flashTimer = 0;
+bool isFlashing = false;
+unsigned long blinkTimer = 0;
+bool blinkState = false;
+
+// Trigger brief LED flash when a key is typed
+void triggerKeyFlash() {
+  isFlashing = true;
+  flashTimer = millis();
+}
+
+// Non-blocking LED update function
+void updateStatusLED() {
+  // 1. Handle Keystroke Flash (White)
+  if (isFlashing) {
+    if (millis() - flashTimer < 60) {
+      neopixelWrite(RGB_BUILTIN, 100, 100, 100); // Flash White
+      return;
+    } else {
+      isFlashing = false; // Flash finished
+    }
+  }
+
+  // 2. Disconnected Mode: Blinking Blue
+  if (!deviceConnected) {
+    if (millis() - blinkTimer >= 500) {
+      blinkTimer = millis();
+      blinkState = !blinkState;
+    }
+    if (blinkState) {
+      neopixelWrite(RGB_BUILTIN, 0, 0, 40); // Soft Blue
+    } else {
+      neopixelWrite(RGB_BUILTIN, 0, 0, 0);  // Off
+    }
+  } 
+  // 3. Connected but Unauthenticated Mode: Solid Yellow
+  else if (deviceConnected && !isAuthenticated) {
+    neopixelWrite(RGB_BUILTIN, 40, 20, 0); // Yellow/Orange
+  } 
+  // 4. Authenticated & Ready Mode: Solid Green
+  else if (deviceConnected && isAuthenticated) {
+    neopixelWrite(RGB_BUILTIN, 0, 40, 0); // Green
+  }
+}
+
+// Send BLE notifications back to Python client
 void sendResponse(String message) {
   if (deviceConnected && pTxCharacteristic) {
     pTxCharacteristic->setValue(message.c_str());
@@ -37,8 +89,8 @@ void sendResponse(String message) {
 class ServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer* pServer) override {
     deviceConnected = true;
-    isAuthenticated = false; // Reset auth on new connection
-    Serial.println("[BLE] Client Connected. Waiting for authentication...");
+    isAuthenticated = false;
+    Serial.println("[BLE] Client Connected.");
   }
 
   void onDisconnect(BLEServer* pServer) override {
@@ -52,43 +104,38 @@ class ServerCallbacks : public BLEServerCallbacks {
 class RxCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* pCharacteristic) override {
     String rxValue = pCharacteristic->getValue().c_str();
-
     if (rxValue.length() == 0) return;
 
-    Serial.print("[BLE Received]: ");
-    Serial.println(rxValue);
-
-    // Command Parsing
+    // Authentication Command
     if (rxValue.startsWith("AUTH:")) {
       String providedPass = rxValue.substring(5);
       if (providedPass == PRESHARED_PASSWORD) {
         isAuthenticated = true;
         sendResponse("AUTH:OK");
-        Serial.println("[AUTH] Authentication Successful!");
+        Serial.println("[AUTH] Success");
       } else {
         isAuthenticated = false;
         sendResponse("AUTH:FAIL");
-        Serial.println("[AUTH] Authentication Failed!");
+        Serial.println("[AUTH] Failed");
       }
     } 
     else if (!isAuthenticated) {
       sendResponse("ERR:UNAUTHENTICATED");
-      Serial.println("[REJECTED] Action blocked: Not authenticated.");
     } 
+    // Live Typing Command
     else if (rxValue.startsWith("LIVE:")) {
-      // Live typing single character or raw key stream
       String data = rxValue.substring(5);
       Keyboard.print(data);
+      triggerKeyFlash(); // Flash LED on keypress
       sendResponse("ACK:LIVE");
     } 
+    // Preset Typing Command
     else if (rxValue.startsWith("PRESET:")) {
-      // Predefined string typing
       String data = rxValue.substring(7);
       Keyboard.print(data);
+      triggerKeyFlash(); // Flash LED on keypress
       sendResponse("ACK:PRESET_TYPED");
-      Serial.print("[USB Keybaord Typed]: ");
-      Serial.println(data);
-    }
+    } 
     else {
       sendResponse("ERR:UNKNOWN_CMD");
     }
@@ -104,48 +151,47 @@ void setup() {
 
   // Initialize BLE
   BLEDevice::init(DEVICE_NAME);
-
-  // Create BLE Server
   pServer = BLEDevice::createServer();
   pServer->setCallbacks(new ServerCallbacks());
 
-  // Create BLE Service
   BLEService* pService = pServer->createService(SERVICE_UUID);
 
-  // Create TX Characteristic (ESP32 -> Client notifications)
+  // TX Characteristic
   pTxCharacteristic = pService->createCharacteristic(
     CHARACTERISTIC_UUID_TX,
     BLECharacteristic::PROPERTY_NOTIFY
   );
   pTxCharacteristic->addDescriptor(new BLE2902());
 
-  // Create RX Characteristic (Client -> ESP32 writes)
+  // RX Characteristic
   BLECharacteristic* pRxCharacteristic = pService->createCharacteristic(
     CHARACTERISTIC_UUID_RX,
     BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
   );
   pRxCharacteristic->setCallbacks(new RxCallbacks());
 
-  // Start Service
   pService->start();
 
-  // Start Advertising
+  // BLE Advertising Setup
   BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
   pAdvertising->addServiceUUID(SERVICE_UUID);
   pAdvertising->setScanResponse(true);
-  pAdvertising->setMinPreferred(0x06); // Functions for iPhone connection issues
+  pAdvertising->setMinPreferred(0x06);
   pAdvertising->setMinPreferred(0x12);
   BLEDevice::startAdvertising();
 
-  Serial.println("[Ready] BLE Keyboard Server running. Waiting for connections...");
+  Serial.println("[Ready] ESP32-S3 Remote Keeb initialized.");
 }
 
 void loop() {
-  // Re-enable advertising if client disconnects
+  // Update LED State (Non-blocking)
+  updateStatusLED();
+
+  // Restart Advertising on disconnection
   if (!deviceConnected && oldDeviceConnected) {
-    delay(500); // Give the Bluetooth stack time to get ready
+    delay(500);
     pServer->startAdvertising();
-    Serial.println("[BLE] Restarted Advertising");
+    Serial.println("[BLE] Restarting Advertising...");
     oldDeviceConnected = deviceConnected;
   }
 
